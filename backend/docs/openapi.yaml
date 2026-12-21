@@ -384,6 +384,19 @@ paths:
     post:
       summary: Receive SMS webhook
       tags: [Webhooks]
+      parameters:
+        - name: X-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Hex HMAC-SHA256 of the raw body followed by X-Timestamp, keyed with SMS_GATEWAY_SECRET
+        - name: X-Timestamp
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Unix time in seconds, within 5 minutes of the server clock
       requestBody:
         required: true
         content:
@@ -409,6 +422,12 @@ paths:
                     format: uuid
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Missing or invalid signature
+        '413':
+          description: Request body too large
+        '503':
+          description: SMS_GATEWAY_SECRET is not configured
         '500':
           $ref: '#/components/responses/InternalServerError'
 

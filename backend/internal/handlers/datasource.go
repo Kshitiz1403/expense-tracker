@@ -18,10 +18,11 @@ import (
 type DataSourceHandler struct {
 	dsRepo     *repository.DataSourceRepository
 	apiBaseURL string
+	webhookSecret string
 }
 
-func NewDataSourceHandler(dsRepo *repository.DataSourceRepository, apiBaseURL string) *DataSourceHandler {
-	return &DataSourceHandler{dsRepo: dsRepo, apiBaseURL: apiBaseURL}
+func NewDataSourceHandler(dsRepo *repository.DataSourceRepository, apiBaseURL, webhookSecret string) *DataSourceHandler {
+	return &DataSourceHandler{dsRepo: dsRepo, apiBaseURL: apiBaseURL, webhookSecret: webhookSecret}
 }
 
 
@@ -123,6 +124,11 @@ func (h *DataSourceHandler) DownloadSMSConfig(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Corrupt config"})
 		return
 	}
+
+	// Added at download time so the secret is never stored with the data source
+	// and configs always carry the current one.
+	entry.SignHMACSHA256 = h.webhookSecret != ""
+	entry.SignHMACSHA256Secret = h.webhookSecret
 
 	out, _ := json.MarshalIndent([]gatewayImportEntry{entry}, "", "  ")
 

@@ -118,10 +118,14 @@ func main() {
 		workerServer.Stop(shutdownCtx)
 	}()
 
+	if cfg.SMS.WebhookSecret == "" {
+		log.Println("Warning: SMS_GATEWAY_SECRET is not set - all SMS webhooks will be refused")
+	}
+
 	// Initialize handlers
 	authHandler       := handlers.NewAuthHandler(&cfg.Auth)
-	dataSourceHandler := handlers.NewDataSourceHandler(dsRepo, cfg.Server.APIBaseURL)
-	webhookHandler := handlers.NewWebhookHandler(smsRepo, processor, taskClient, cfg.SMS.WebhookID)
+	dataSourceHandler := handlers.NewDataSourceHandler(dsRepo, cfg.Server.APIBaseURL, cfg.SMS.WebhookSecret)
+	webhookHandler := handlers.NewWebhookHandler(smsRepo, processor, taskClient, cfg.SMS.WebhookID, cfg.SMS.WebhookSecret)
 	categoryHandler := handlers.NewCategoryHandler(catRepo)
 	transactionHandler := handlers.NewTransactionHandler(txRepo, catRepo, tripRepo)
 	analyticsHandler := handlers.NewAnalyticsHandler(analyticsRepo)
