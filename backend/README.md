@@ -4,13 +4,9 @@ AI-powered expense tracking system that processes SMS transactions via webhook a
 
 ## Features
 
-- 📱 SMS wecho "=================================================="
-echo "✅ Production deployment complete!"
-echo ""
-echo "Services running:"
-echo "  - Backend API: http://localhost:3049"
-echo "  - PostgreSQL: Internal only (not exposed)"
-echo "  - Redis: Internal only (not exposed)"cked job queue (Asynq)
+- 📱 SMS webhook ingestion with duplicate detection
+- 🤖 LLM-based transaction extraction (OpenAI, Anthropic, NVIDIA NIM)
+- ⚡ PostgreSQL-backed job queue (River)
 - 🐳 Docker & Docker Compose ready
 - 🔄 Automatic retries and error handling
 - 🎯 90% confidence threshold for auto-approval
@@ -23,12 +19,12 @@ echo "  - Redis: Internal only (not exposed)"cked job queue (Asynq)
    ```bash
    ./scripts/dev-start.sh
    ```
-   This starts PostgreSQL and Redis in Docker.
+   This starts PostgreSQL in Docker.
 
 2. **Configure Environment**
    ```bash
    cp .env.example .env
-   # Edit .env with your API keys
+   # Edit .env: add your API key and set DB_PASSWORD=expense_tracker_dev
    ```
 
 3. **Run Backend**
@@ -53,34 +49,62 @@ echo "  - Redis: Internal only (not exposed)"cked job queue (Asynq)
    ./scripts/deploy.sh
    ```
 
-This builds and starts all services (backend + postgres + redis).
+This builds and starts all services: the API on port 3049, PostgreSQL (internal only) and the River UI on port 8080.
 
 ## Docker Compose Files
 
-- **`docker-compose.yml`**: Full stack (backend + postgres + redis) - for production
-- **`docker-compose.dev.yml`**: Just databases (postgres + redis) - for development
+- **`docker-compose.yml`**: Full stack (backend + postgres + River UI) - for production
+- **`docker-compose.dev.yml`**: Just PostgreSQL - for development
 
 ## API Endpoints
+
+All `/api` routes except login and the webhooks need an `Authorization: Bearer <token>` header.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/health` | Health check |
+| POST | `/api/auth/login` | Get a JWT |
+| POST | `/api/webhooks/sms` | Receive SMS from SMS Gateway for Android |
+| POST | `/api/webhooks/sms/v2` | Receive SMS from the SMS Forwarder app |
 | GET | `/api/ping` | API status |
-| POST | `/api/webhooks/sms` | Receive SMS webhooks |
+| GET, POST | `/api/categories` | List or create categories |
+| GET | `/api/categories/:id` | Get a category |
+| GET, POST | `/api/transactions` | List or create transactions |
+| GET | `/api/transactions/export` | Export as CSV |
+| GET | `/api/transactions/review` | Review queue |
+| GET, PUT, DELETE | `/api/transactions/:id` | Get, update or delete a transaction |
+| PUT | `/api/transactions/:id/approve` | Approve a reviewed transaction |
+| GET | `/api/transactions/:id/trips` | Trips containing a transaction |
+| GET, POST | `/api/trips` | List or create trips |
+| GET, PUT, DELETE | `/api/trips/:id` | Get, update or delete a trip |
+| GET, POST | `/api/trips/:id/transactions` | List or add trip transactions |
+| DELETE | `/api/trips/:id/transactions/:tx_id` | Remove a transaction from a trip |
+| GET | `/api/trips/:id/summary` | Trip spending summary |
+| GET | `/api/analytics/summary` | Analytics summary |
+| GET, POST | `/api/datasources` | List or add data sources |
+| GET | `/api/datasources/:id/sms-config` | Download SMS Forwarder config |
+| GET | `/api/sms` | List received SMS |
+| POST | `/api/sms/:id/extract` | Run AI extraction on an SMS |
+| POST | `/api/sms/:id/convert` | Convert an SMS to a transaction |
+
+`docs/openapi.yaml` documents the category, transaction and SMS webhook endpoints in detail.
 
 ## Environment Variables
 
 See `.env.example` for all configuration options:
 
 - **Database**: PostgreSQL connection
-- **Redis**: Asynq job queue
-- **LLM**: Provider (openai/anthropic), API key, model
-- **SMS**: Webhook configuration
+- **LLM**: Provider (openai/anthropic/nvidia), API key, model
+- **SMS**: Webhook configuration. `SMS_GATEWAY_SECRET` is required and must match the signing key in the phone app; unsigned webhooks are rejected
+- **Auth**: Admin username, bcrypt password hash, JWT secret and expiry
+- **Frontend**: Allowed CORS origin
+
+`API_BASE_URL` is also supported: the public URL of this API, written into generated phone configs (default `http://localhost:8080`).
 
 ## Architecture
 
 ```
-SMS Gateway → Webhook → Asynq Queue → Worker
+SMS Gateway → Webhook → River Queue → Worker
                                         ↓
                             SMS Parser → AI Service
                                         ↓
@@ -137,13 +161,12 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 ## Tech Stack
 
-- **Language**: Go 1.21+
+- **Language**: Go 1.25+
 - **Web Framework**: Gin
 - **Database**: PostgreSQL 16
 - **ORM**: GORM
-- **Cache/Queue**: Redis 7
-- **Job Queue**: Asynq
-- **AI**: langchaingo (OpenAI, Anthropic)
+- **Job Queue**: River (runs on PostgreSQL)
+- **AI**: langchaingo (OpenAI, Anthropic), NVIDIA NIM API
 - **Containerization**: Docker, Docker Compose
 
 ## Project Structure
@@ -157,11 +180,11 @@ backend/
 │   ├── models/          # Database models
 │   ├── repository/      # Data access layer
 │   ├── services/        # Business logic
-│   └── workers/         # Asynq workers
+│   └── workers/         # River workers
 ├── migrations/          # Database migrations
 ├── scripts/             # Deployment scripts
 ├── docker-compose.yml   # Full stack (production)
-├── docker-compose.dev.yml # Databases only (dev)
+├── docker-compose.dev.yml # PostgreSQL only (dev)
 └── Dockerfile          # Multi-stage Go build
 ```
 
