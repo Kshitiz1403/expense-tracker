@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"expense-tracker/internal/models"
 	"expense-tracker/internal/repository"
 	"expense-tracker/internal/services"
@@ -12,11 +13,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// maxWebhookBody caps the request size. SMS payloads are at most a few KB.
+const maxWebhookBody = 64 << 10
+
 type WebhookHandler struct {
 	smsRepo    *repository.SMSRepository
 	processor  *services.TransactionProcessor
 	taskClient *workers.TaskClient
 	webhookID  string
+	verifier   *services.WebhookVerifier
 }
 
 func NewWebhookHandler(
@@ -24,31 +29,52 @@ func NewWebhookHandler(
 	processor *services.TransactionProcessor,
 	taskClient *workers.TaskClient,
 	webhookID string,
+	webhookSecret string,
 ) *WebhookHandler {
 	return &WebhookHandler{
 		smsRepo:    smsRepo,
 		processor:  processor,
 		taskClient: taskClient,
 		webhookID:  webhookID,
+		verifier:   services.NewWebhookVerifier(webhookSecret),
 	}
 }
 
 // HandleSMSWebhook processes incoming SMS webhooks from Android SMS Gateway (v1).
 func (h *WebhookHandler) HandleSMSWebhook(c *gin.Context) {
-	h.handleSMS(c, &androidGatewayProvider{})
+	h.handleSMS(c, &androidGatewayProvider{}, func(body []byte) error {
+		return h.verifier.VerifyTimestamped(body, c.GetHeader("X-Signature"), c.GetHeader("X-Timestamp"))
+	})
 }
 
 // HandleSMSWebhookV2 processes incoming SMS webhooks from the v2 provider.
 func (h *WebhookHandler) HandleSMSWebhookV2(c *gin.Context) {
-	h.handleSMS(c, &v2Provider{})
+	h.handleSMS(c, &v2Provider{}, func(body []byte) error {
+		return h.verifier.VerifyBody(body, c.GetHeader("X-Signature"))
+	})
 }
 
 // handleSMS is the shared handler logic used by all provider-specific endpoints.
-func (h *WebhookHandler) handleSMS(c *gin.Context, provider SMSWebhookProvider) {
-	body, err := io.ReadAll(c.Request.Body)
+func (h *WebhookHandler) handleSMS(c *gin.Context, provider SMSWebhookProvider, verify func(body []byte) error) {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxWebhookBody))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Request body too large"})
+			return
+		}
 		log.Printf("Error reading request body: %v", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+
+	if err := verify(body); err != nil {
+		log.Printf("Rejected SMS webhook from %s: %v", c.ClientIP(), err)
+		if errors.Is(err, services.ErrWebhookSecretNotSet) {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Webhooks are not configured"})
+			return
+		}
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid signature"})
 		return
 	}
 
@@ -97,8 +123,8 @@ func (h *WebhookHandler) handleSMS(c *gin.Context, provider SMSWebhookProvider) 
 		return
 	}
 
-	log.Printf("SMS webhook received and stored: ID=%s, EventID=%s, From=%s, Message=%s",
-		msg.ID, msg.EventID, msg.PhoneNumber, msg.Message[:min(50, len(msg.Message))])
+	log.Printf("SMS webhook received and stored: ID=%s, EventID=%s, From=%s",
+		msg.ID, msg.EventID, msg.PhoneNumber)
 
 	if err := h.taskClient.EnqueueProcessSMS(c.Request.Context(), msg.ID); err != nil {
 		log.Printf("Error enqueueing SMS processing task: %v", err)
@@ -111,4 +137,3 @@ func (h *WebhookHandler) handleSMS(c *gin.Context, provider SMSWebhookProvider) 
 		"id":      msg.ID,
 	})
 }
-

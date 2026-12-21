@@ -1,10 +1,14 @@
 #!/bin/bash
+# Sends a signed test SMS to the v1 webhook.
+# Usage: SMS_GATEWAY_SECRET=... ./scripts/test_webhook.sh [base-url]
+set -euo pipefail
 
-# Test webhook without signature verification
-curl -X POST http://localhost:8080/api/webhooks/sms \
-  -H "Content-Type: application/json" \
-  -d '{
-  "deviceId":"_HHGhfi5jlfmB78Us7l7g",
+: "${SMS_GATEWAY_SECRET:?Set SMS_GATEWAY_SECRET to the value the API uses}"
+BASE_URL="${1:-http://localhost:8080}"
+TIMESTAMP="$(date +%s)"
+
+BODY='{
+  "deviceId":"test-device",
   "event":"sms:received",
   "id":"TEST-WEBHOOK-001",
   "payload":{
@@ -17,4 +21,12 @@ curl -X POST http://localhost:8080/api/webhooks/sms \
   "webhookId":"pixel9"
 }'
 
+# The signature covers the body followed by the timestamp.
+SIGNATURE="$(printf '%s%s' "$BODY" "$TIMESTAMP" | openssl dgst -sha256 -hmac "$SMS_GATEWAY_SECRET" | sed 's/^.*= //')"
+
+curl -X POST "$BASE_URL/api/webhooks/sms" \
+  -H "Content-Type: application/json" \
+  -H "X-Timestamp: $TIMESTAMP" \
+  -H "X-Signature: $SIGNATURE" \
+  --data-binary "$BODY"
 echo ""
